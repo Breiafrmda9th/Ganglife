@@ -33,7 +33,8 @@ public class GangLife : Script
     readonly List<Ped> crew = new List<Ped>();
     readonly List<Vehicle> cars = new List<Vehicle>();
     readonly List<Blip> blips = new List<Blip>();
-    int nextSpawn, nextDriveBy, stood, lastTalk;
+    int nextSpawn, nextDriveBy, nextCruise, stood, lastTalk, lastHood = -1;
+    bool said;
 
     public GangLife()
     {
@@ -44,7 +45,6 @@ public class GangLife : Script
             b.Color = i == Mine ? BlipColor.Green : Rivals(Mine, i) ? BlipColor.Red : BlipColor.White;
             blips.Add(b);
         }
-        nextDriveBy = Game.GameTime + 60000;
         Interval = 500;
         Tick += OnTick;
         Aborted += (s, e) =>
@@ -93,21 +93,78 @@ public class GangLife : Script
         if (me.IsDead) return;
         Orders(me);
 
+        if (!said) { said = true; Say("GangLife v3 running"); }
+
         int hood = -1;
+        float best = 250f;
         for (int i = 0; i < 7; i++)
-            if (me.Position.DistanceTo(Hoods[i]) < 150f) { hood = i; break; }
+        {
+            float far = me.Position.DistanceTo2D(Hoods[i]);
+            if (far < best) { best = far; hood = i; }
+        }
+
+        if (hood != lastHood)
+        {
+            lastHood = hood;
+            if (hood >= 0)
+            {
+                Say(Names[hood] + " turf");
+                nextSpawn = 0;
+                nextCruise = Game.GameTime + 8000;
+                nextDriveBy = Game.GameTime + 20000;
+            }
+        }
         if (hood < 0) return;   // nothing happens outside real gang hoods
 
+        Attack(me);
         if (Game.GameTime >= nextSpawn)
         {
-            nextSpawn = Game.GameTime + 15000;
+            nextSpawn = Game.GameTime + 10000;
             Populate(me, hood);
+        }
+        if (Game.GameTime >= nextCruise)
+        {
+            nextCruise = Game.GameTime + 40000;
+            Cruise(me, hood);
         }
         if (Game.GameTime >= nextDriveBy)
         {
-            nextDriveBy = Game.GameTime + rng.Next(60000, 100000);
+            nextDriveBy = Game.GameTime + rng.Next(45000, 75000);
             DriveBy(me, hood);
         }
+    }
+
+    // Rivals on foot go at you when you get close
+    void Attack(Ped me)
+    {
+        foreach (Ped p in peds)
+        {
+            if (!p.Exists() || p.IsDead || p.IsInCombat || p.IsInVehicle()) continue;
+            if (p.Position.DistanceTo(me.Position) > 35f) continue;
+            int group = Function.Call<int>(Hash.GET_PED_RELATIONSHIP_GROUP_HASH, p.Handle);
+            for (int i = 0; i < 7; i++)
+                if (group == groups[i] && Rivals(Mine, i))
+                    Function.Call(Hash.TASK_COMBAT_PED, p.Handle, me.Handle, 0, 16);
+        }
+    }
+
+    // A car of locals rolling through their own hood
+    void Cruise(Ped me, int gang)
+    {
+        if (cars.Count >= 3 || peds.Count > MaxPeds - 2) return;
+        var car = new Model("buccaneer");
+        var model = new Model(Models[gang]);
+        if (!car.Request(1500) || !model.Request(1500)) return;
+
+        Vehicle veh = World.CreateVehicle(car, World.GetNextPositionOnStreet(me.Position.Around(60f), true));
+        if (veh == null) return;
+        cars.Add(veh);
+        Ped driver = Arm(veh.CreatePedOnSeat(VehicleSeat.Driver, model), gang);
+        Arm(veh.CreatePedOnSeat(VehicleSeat.Passenger, model), gang);
+        if (driver != null)
+            Function.Call(Hash.TASK_VEHICLE_DRIVE_WANDER, driver.Handle, veh.Handle, 9f, 786603);
+        car.MarkAsNoLongerNeeded();
+        model.MarkAsNoLongerNeeded();
     }
 
     Ped Arm(Ped p, int gang)
@@ -125,8 +182,9 @@ public class GangLife : Script
         int here = peds.FindAll(p => p.Exists() && p.IsAlive && p.Model == new Model(Models[gang])).Count;
         if (here >= 4 || peds.Count >= MaxPeds) return;
 
-        Vector3 at = World.GetNextPositionOnSidewalk(Hoods[gang].Around(rng.Next(10, 45)));
-        if (me.Position.DistanceTo(at) < 25f) return;
+        // Spawn on a sidewalk near you so they are actually seen
+        Vector3 at = World.GetNextPositionOnSidewalk(me.Position.Around(rng.Next(25, 50)));
+        if (me.Position.DistanceTo(at) < 12f) return;
 
         var model = new Model(Models[gang]);
         if (!model.Request(1500)) return;
