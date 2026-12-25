@@ -36,7 +36,10 @@ public class GangLife : Script
     readonly List<Ped> crew = new List<Ped>();
     readonly List<Vehicle> cars = new List<Vehicle>();
     readonly List<Blip> blips = new List<Blip>();
-    int nextSpawn, nextDriveBy, nextCruise, stood, lastTalk, lastHood = -1, nextRoam;
+    int nextSpawn, nextCruise, stood, lastTalk, lastHood = -1;
+    Ped caller;
+    int callAt, callGang, nextCall, nextDriveBy;
+    bool callHomies;
     bool said;
 
     public GangLife()
@@ -60,7 +63,6 @@ public class GangLife : Script
 
     static bool Rivals(int a, int b)
     {
-        if (a == Mine || b == Mine) return a != b;   // everybody is your opp
         for (int i = 0; i < Beef.GetLength(0); i++)
             if ((Beef[i, 0] == a && Beef[i, 1] == b) || (Beef[i, 0] == b && Beef[i, 1] == a)) return true;
         return false;
@@ -97,7 +99,7 @@ public class GangLife : Script
         if (me.IsDead) return;
         Orders(me);
 
-        if (!said) { said = true; Say("GangLife v6 running"); }
+        if (!said) { said = true; Say("GangLife v9 running"); }
 
         int hood = -1;
         float best = 250f;
@@ -119,22 +121,22 @@ public class GangLife : Script
         }
 
         // These run all over the map, not just in hoods
+        Calls(me);
         Attack(me);
-        Roam(me);
 
+        // A rival drive-by every 40 seconds in any hood or on a turf block
         bool onBlock = false;
         foreach (Vector3 block in Blocks)
             if (me.Position.DistanceTo2D(block) < 40f) onBlock = true;
-        bool inCity = me.Position.Y < 100f && me.Position.X > -1900f && me.Position.X < 1450f;
-        if (hood < 0 && !onBlock && !inCity) { nextDriveBy = 0; return; }
 
-        // First drive-by after 8 seconds, then every 25 to 40
-        if (nextDriveBy == 0) nextDriveBy = Game.GameTime + 8000;
-        if (Game.GameTime >= nextDriveBy)
+        if (hood < 0 && !onBlock) nextDriveBy = 0;
+        else if (nextDriveBy == 0) nextDriveBy = Game.GameTime + 40000;
+        else if (Game.GameTime >= nextDriveBy)
         {
-            nextDriveBy = Game.GameTime + rng.Next(25000, 40000);
-            Hit(me);
+            nextDriveBy = Game.GameTime + 40000;
+            Hit(me, rng.Next(1, 3));   // Ballas or Vagos
         }
+
         if (hood < 0) return;
 
         if (Game.GameTime >= nextSpawn)
@@ -144,59 +146,85 @@ public class GangLife : Script
         }
         if (Game.GameTime >= nextCruise)
         {
-            nextCruise = Game.GameTime + 40000;
+            nextCruise = Game.GameTime + 120000;
             Cruise(me, hood);
         }
     }
 
-    // Any rival who sees you pulls a gun, including the game's own gang members
+    // A rival who sees you comes solo, calls a drive-by, or calls his homies
     void Attack(Ped me)
     {
-        foreach (Ped p in World.GetNearbyPeds(me, 50f))
+        foreach (Ped p in World.GetNearbyPeds(me, 30f))
         {
             if (!p.Exists() || p.IsDead || p.IsInCombat || !p.IsHuman) continue;
+            if (caller != null && p.Handle == caller.Handle) continue;
             int group = Function.Call<int>(Hash.GET_PED_RELATIONSHIP_GROUP_HASH, p.Handle);
 
-            bool rival = false;
+            int gang = -1;
             for (int i = 0; i < 7; i++)
                 if (Rivals(Mine, i) &&
                     (group == groups[i] || (Ambient[i] != "" && group == Game.GenerateHash(Ambient[i]))))
-                    rival = true;
+                    gang = i;
 
-            if (!rival || !Function.Call<bool>(Hash.HAS_ENTITY_CLEAR_LOS_TO_ENTITY, p.Handle, me.Handle, 17))
+            if (gang < 0 || !Function.Call<bool>(Hash.HAS_ENTITY_CLEAR_LOS_TO_ENTITY, p.Handle, me.Handle, 17))
                 continue;
 
-            // Gun out first, so it is never a fist fight
-            p.Weapons.Give(WeaponHash.Pistol, 90, true, true);
-            Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 2, true);
-            Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 46, true);
-            Function.Call(Hash.TASK_COMBAT_PED, p.Handle, me.Handle, 0, 16);
+            int roll = rng.Next(3);
+            if (roll > 0 && caller == null && Game.GameTime >= nextCall && !p.IsInVehicle())
+            {
+                caller = p;
+                callGang = gang;
+                callHomies = roll == 2;
+                callAt = Game.GameTime + 5000;
+                nextCall = Game.GameTime + 40000;
+                Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, p.Handle, "WORLD_HUMAN_STAND_MOBILE", 0, true);
+                Say("A " + Names[gang] + " member is calling it in!");
+                continue;
+            }
+            Fight(p, me);
         }
     }
 
-    // Small groups from any gang show up around the city side of the map
-    void Roam(Ped me)
+    // Drop him before the call finishes and nobody comes
+    void Calls(Ped me)
     {
-        if (Game.GameTime < nextRoam) return;
-        nextRoam = Game.GameTime + 25000;
+        if (caller == null) return;
+        if (!caller.Exists() || caller.IsDead)
+        {
+            caller = null;
+            Say("Call stopped");
+            return;
+        }
+        if (Game.GameTime < callAt) return;
 
-        Vector3 pos = me.Position;
-        bool city = pos.Y < 100f && pos.X > -1900f && pos.X < 1450f;
-        if (!city || peds.Count > MaxPeds - 3) return;
+        if (callHomies) Homies(me, callGang);
+        else Hit(me, callGang);
+        Fight(caller, me);
+        caller = null;
+    }
 
-        int gang = rng.Next(7);
+    static void Fight(Ped p, Ped target)
+    {
+        // Gun out first, so it is never a fist fight
+        p.Weapons.Give(WeaponHash.Pistol, 90, true, true);
+        Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 2, true);
+        Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 46, true);
+        Function.Call(Hash.TASK_COMBAT_PED, p.Handle, target.Handle, 0, 16);
+    }
 
-        Vector3 at = World.GetNextPositionOnSidewalk(pos.Around(rng.Next(40, 65)));
-        if (pos.DistanceTo(at) < 25f) return;
-
+    void Homies(Ped me, int gang)
+    {
+        if (peds.Count > MaxPeds) return;
         var model = new Model(Models[gang]);
-        if (!model.Request(1500)) return;
-        for (int i = 0; i < 3; i++)
+        if (!model.Request(2000)) return;
+        Vector3 at = World.GetNextPositionOnSidewalk(me.Position.Around(30f));
+        for (int i = 0; i < 2; i++)
         {
             Ped p = Arm(World.CreatePed(model, at + new Vector3(i * 1.3f, 0f, 0f)), gang);
-            if (p != null) Function.Call(Hash.TASK_WANDER_IN_AREA, p.Handle, at.X, at.Y, at.Z, 25f, 2f, 5f);
+            if (p != null) Fight(p, me);
         }
         model.MarkAsNoLongerNeeded();
+        Say("His homies are pulling up!");
     }
 
     // A car of locals rolling through their own hood
@@ -235,14 +263,18 @@ public class GangLife : Script
 
         // Spawn on a sidewalk near you so they are actually seen
         Vector3 at = World.GetNextPositionOnSidewalk(me.Position.Around(rng.Next(25, 50)));
-        if (me.Position.DistanceTo(at) < 12f) return;
+        // Skip sewers, roofs and anywhere outside the hood
+        if (me.Position.DistanceTo(at) < 12f || Math.Abs(at.Z - me.Position.Z) > 4f ||
+            at.DistanceTo2D(Hoods[gang]) > 150f) return;
 
         var model = new Model(Models[gang]);
         if (!model.Request(1500)) return;
         for (int i = here; i < 4 && peds.Count < MaxPeds; i++)
         {
             Ped p = Arm(World.CreatePed(model, at + new Vector3(i * 1.3f, 0f, 0f)), gang);
-            if (p != null) Function.Call(Hash.TASK_WANDER_IN_AREA, p.Handle, at.X, at.Y, at.Z, 8f, 2f, 5f);
+            if (p == null) continue;
+            string[] acts = { "WORLD_HUMAN_HANG_OUT_STREET", "WORLD_HUMAN_SMOKING", "WORLD_HUMAN_DRINKING" };
+            Function.Call(Hash.TASK_START_SCENARIO_IN_PLACE, p.Handle, acts[rng.Next(acts.Length)], 0, true);
         }
         model.MarkAsNoLongerNeeded();
     }
@@ -279,32 +311,22 @@ public class GangLife : Script
         }
     }
 
-    // A rival car pulls up on you and both of them open fire
-    void Hit(Ped me)
+    // A car pulls up and both of them open fire
+    void Hit(Ped me, int gang)
     {
-        var rivals = new List<int>();
-        for (int i = 0; i < 7; i++)
-            if (Rivals(Mine, i)) rivals.Add(i);
-        int gang = rivals[rng.Next(rivals.Count)];
-
         var car = new Model("buccaneer");
         var model = new Model(Models[gang]);
-        if (!car.Request(2000) || !model.Request(2000)) { nextDriveBy = Game.GameTime + 5000; return; }
+        if (!car.Request(2000) || !model.Request(2000)) return;
 
-        Vehicle veh = World.CreateVehicle(car, World.GetNextPositionOnStreet(me.Position.Around(35f), true));
-        if (veh == null) { nextDriveBy = Game.GameTime + 5000; return; }
+        Vehicle veh = World.CreateVehicle(car, World.GetNextPositionOnStreet(me.Position.Around(45f), true));
+        if (veh == null) return;
         cars.Add(veh);
 
         Ped driver = Arm(veh.CreatePedOnSeat(VehicleSeat.Driver, model), gang);
         Ped shooter = Arm(veh.CreatePedOnSeat(VehicleSeat.Passenger, model), gang);
-        foreach (Ped p in new[] { driver, shooter })
-        {
-            if (p == null) continue;
-            Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 2, true);   // may shoot from the car
-            Function.Call(Hash.SET_PED_COMBAT_ATTRIBUTES, p.Handle, 46, true);  // will not back down
-            Function.Call(Hash.TASK_COMBAT_PED, p.Handle, me.Handle, 0, 16);
-        }
-        Say(Names[gang] + " pulling up!");
+        if (driver != null) Fight(driver, me);
+        if (shooter != null) Fight(shooter, me);
+        Say(Names[gang] + " spinning the block!");
         car.MarkAsNoLongerNeeded();
         model.MarkAsNoLongerNeeded();
     }
@@ -322,7 +344,8 @@ public class GangLife : Script
         cars.RemoveAll(v =>
         {
             if (!v.Exists()) return true;
-            if (v.Position.DistanceTo(me.Position) < 160f) return false;
+            Ped driver = v.Driver;
+            if (v.Position.DistanceTo(me.Position) < 160f && driver != null && driver.IsAlive) return false;
             v.MarkAsNoLongerNeeded();
             return true;
         });
