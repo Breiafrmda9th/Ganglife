@@ -71,12 +71,31 @@ public class ViLite : Script
         Text(w.AmmoInClip + " / " + reserve, 0.93f, 0.1f, 0.5f, 255);
     }
 
+    // Three lines for pistols, dot in a ring for bigger guns
     private void DrawCrosshair(Ped me)
     {
-        if (me.Weapons.Current.Hash == WeaponHash.Unarmed) return;
+        WeaponHash gun = me.Weapons.Current.Hash;
+        if (gun == WeaponHash.Unarmed) return;
         if (!Function.Call<bool>(Hash.IS_PLAYER_FREE_AIMING, Game.Player.Handle)) return;
 
-        Rect(0.5f, 0.5f, 0.0025f, 0.0045f, 255, 255, 255, 230);
+        const float aspect = 2.16f; // this phone's width divided by height
+
+        if (SlotFor(gun) == 0)
+        {
+            Rect(0.5f - 0.0065f, 0.5f, 0.006f, 0.0026f, 255, 255, 255, 235);
+            Rect(0.5f + 0.0065f, 0.5f, 0.006f, 0.0026f, 255, 255, 255, 235);
+            Rect(0.5f, 0.5f + 0.014f, 0.0012f, 0.013f, 255, 255, 255, 235);
+            return;
+        }
+
+        Rect(0.5f, 0.5f, 0.0032f, 0.007f, 255, 255, 255, 255);
+        for (int i = 0; i < 48; i++)
+        {
+            double a = Math.PI * 2 * i / 48;
+            Rect(0.5f + (float)Math.Cos(a) * 0.035f / aspect,
+                 0.5f + (float)Math.Sin(a) * 0.035f,
+                 0.0011f, 0.0024f, 255, 255, 255, 200);
+        }
     }
 
     // Slots clockwise from the top
