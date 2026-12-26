@@ -59,8 +59,8 @@ public class GangMissions : Script
 
         if (job == Job.None)
         {
-            if (Game.GameTime >= nextWar) StartWar();
-            else if (!me.IsInVehicle() && me.Position.DistanceTo2D(Board) < 3f) StartMission(me);
+            // LivingWorld.cs runs the turf wars now
+            if (!me.IsInVehicle() && me.Position.DistanceTo2D(Board) < 3f) StartMission(me);
             return;
         }
 
