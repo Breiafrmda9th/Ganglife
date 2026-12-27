@@ -18,7 +18,8 @@ public class Creator : Script
 
     private readonly Blip blip;
     private bool open, inSpot, custom;
-    private int index, storyModel, mom = 21, dad = 0, hairColour;
+    private int index, storyModel, mom = 21, dad = 0, hairColour, autoAt, nextHeal;
+    private bool autoDone;
 
     public Creator()
     {
@@ -34,8 +35,13 @@ public class Creator : Script
         Ped me = Game.Player.Character;
         if (me == null || !me.Exists()) return;
 
-        // Story mode can hang if you die as a custom character, so switch back
-        if (custom && (me.IsDead || me.Health < 115)) { Become(storyModel); custom = false; open = false; return; }
+        if (!autoDone) AutoLoad(me);
+        me = Game.Player.Character;
+
+        // Story mode can freeze if a custom character dies, so he goes down just before that
+        if (custom && !me.IsDead) Survive(me);
+        // Last resort only: something killed him outright
+        if (custom && me.IsDead) { Become(storyModel); custom = false; open = false; autoDone = false; autoAt = 0; return; }
         if (me.IsDead) return;
 
         bool here = !me.IsInVehicle() && me.Position.DistanceTo2D(Spot) < 7f;
@@ -85,6 +91,76 @@ public class Creator : Script
         else if (item == "Shoes") Next(me, 6);
         else if (item == "Mask") Next(me, 1);
         else if (item == "Save character") Save(me);
+    }
+
+    private static readonly Vector3[] Hospitals =
+    {
+        new Vector3(341f, -1397f, 32.5f), new Vector3(298f, -585f, 43.3f), new Vector3(-449f, -340f, 34.5f),
+        new Vector3(1839f, 3672f, 34.3f), new Vector3(-247f, 6331f, 32.4f)
+    };
+
+    // He has 1100 health and goes down under 900, so a big hit still can't kill him
+    private void Survive(Ped me)
+    {
+        if (me.MaxHealth != 1100)
+        {
+            me.MaxHealth = 1100;
+            me.Health = 1100;
+            Function.Call(Hash.SET_PED_SUFFERS_CRITICAL_HITS, me.Handle, false);
+        }
+
+        // Heal back slowly
+        if (Game.GameTime >= nextHeal && me.Health < 1100 && me.Health >= 900)
+        {
+            nextHeal = Game.GameTime + 200;
+            me.Health = Math.Min(1100, me.Health + 2);
+        }
+        if (me.Health >= 900) return;
+
+        me.IsInvincible = true;
+        open = false;
+        GTA.UI.Screen.FadeOut(800);
+        Wait(1500);
+
+        Vector3 to = Hospitals[0];
+        foreach (Vector3 h in Hospitals)
+            if (me.Position.DistanceTo(h) < me.Position.DistanceTo(to)) to = h;
+
+        me.Task.ClearAllImmediately();
+        me.Position = to;
+        me.Health = 1100;
+        me.ClearBloodDamage();
+        Game.Player.WantedLevel = 0;
+        Wait(1000);
+        GTA.UI.Screen.FadeIn(800);
+        me.IsInvincible = false;
+        Say("You woke up at the hospital");
+    }
+
+    // Puts your saved character on once, a few seconds after you get control
+    private void AutoLoad(Ped me)
+    {
+        if (me.IsDead || me.Health < 150 || Game.IsLoading || !Function.Call<bool>(Hash.IS_PLAYER_CONTROL_ON, Game.Player.Handle))
+        {
+            autoAt = 0;
+            return;
+        }
+        if (autoAt == 0) autoAt = Game.GameTime + 5000;
+        if (Game.GameTime < autoAt) return;
+        autoDone = true;
+        if (!File.Exists(FilePath())) return;
+
+        // Already in the custom body (scripts were reloaded)
+        if (me.Model.Hash == Game.GenerateHash("mp_m_freemode_01") || me.Model.Hash == Game.GenerateHash("mp_f_freemode_01"))
+        {
+            storyModel = Game.GenerateHash("player_one");
+            custom = true;
+        }
+        else
+        {
+            Wallet.Money += 0;   // remembers whose cash to use
+        }
+        Load();
     }
 
     // Swaps the body and hands your guns back
