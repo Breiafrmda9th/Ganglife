@@ -48,7 +48,7 @@ public class ViLite : Script
     private void DrawBars(Ped me)
     {
         float max = Math.Max(1, me.MaxHealth - 100);
-        float health = Clamp((me.Health - 100) / max);
+        float health = me.MaxHealth == 1100 ? Clamp((me.Health - 900) / 200f) : Clamp((me.Health - 100) / max);
         float armour = Clamp(me.Armor / 100f);
 
         Bar(0.05f, health, 80, 220, 120);
