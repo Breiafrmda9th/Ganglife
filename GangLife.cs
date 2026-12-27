@@ -41,9 +41,20 @@ public class GangLife : Script
     int callAt, callGang, nextCall, nextDriveBy;
     bool callHomies;
     bool said;
-    int heat, nextCool, nextTalk;
+    int nextTalk;
+    readonly int[] heat = new int[7], nextCool = new int[7];
     readonly HashSet<int> counted = new HashSet<int>();
-    int Level { get { return heat >= 6 ? 2 : heat >= 2 ? 1 : 0; } }   // tense, beef, war
+    int LevelOf(int g) { return heat[g] >= 6 ? 2 : heat[g] >= 2 ? 1 : 0; }   // tense, beef, war
+
+    // The rival you have the most smoke with
+    int Hottest()
+    {
+        int best = heat[1] >= heat[2] ? 1 : 2;
+        for (int i = 0; i < 7; i++)
+            if (Rivals(Mine, i) && heat[i] > heat[best]) best = i;
+        return best;
+    }
+    int Level { get { return LevelOf(Hottest()); } }
 
     public GangLife()
     {
@@ -83,7 +94,7 @@ public class GangLife : Script
         int player = me.RelationshipGroup.Hash;
         for (int i = 0; i < 7; i++)
         {
-            int toMe = i == Mine ? 0 : Rivals(Mine, i) ? (Level == 2 ? 5 : 4) : 3;
+            int toMe = i == Mine ? 0 : Rivals(Mine, i) ? (LevelOf(i) == 2 ? 5 : 4) : 3;
             Relate(groups[i], player, toMe);
             if (Ambient[i] != "") Relate(Game.GenerateHash(Ambient[i]), player, toMe);
 
@@ -102,7 +113,7 @@ public class GangLife : Script
         if (me.IsDead) return;
         Orders(me);
 
-        if (!said) { said = true; Say("GangLife v10 running"); }
+        if (!said) { said = true; Say("GangLife v11 running"); }
 
         int hood = -1;
         float best = 250f;
@@ -138,7 +149,7 @@ public class GangLife : Script
         else if (Game.GameTime >= nextDriveBy)
         {
             nextDriveBy = Game.GameTime + NextSlide();
-            Hit(me, rng.Next(1, 3));   // Ballas or Vagos
+            Hit(me, Hottest());
         }
 
         if (hood < 0) return;
@@ -176,7 +187,7 @@ public class GangLife : Script
             // Until it is war they only talk, unless you aim, hurt them or step up close
             bool hurt = Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, p.Handle, me.Handle, true);
             bool aimed = Function.Call<bool>(Hash.IS_PLAYER_FREE_AIMING_AT_ENTITY, Game.Player.Handle, p.Handle);
-            if (Level < 2 && !hurt && !aimed && p.Position.DistanceTo(me.Position) > 3f)
+            if (LevelOf(gang) < 2 && !hurt && !aimed && p.Position.DistanceTo(me.Position) > 3f)
             {
                 if (Game.GameTime >= nextTalk && p.Position.DistanceTo(me.Position) < 15f)
                 {
@@ -187,7 +198,7 @@ public class GangLife : Script
                 continue;
             }
 
-            int roll = Level == 0 ? 0 : rng.Next(3);
+            int roll = LevelOf(gang) == 0 ? 0 : rng.Next(3);
             if (roll > 0 && caller == null && Game.GameTime >= nextCall && !p.IsInVehicle())
             {
                 caller = p;
@@ -205,34 +216,36 @@ public class GangLife : Script
 
     int NextSlide() { return Level == 2 ? 40000 : rng.Next(70000, 150000); }
 
-    // Hurting a rival adds heat, a body adds more. It cools one point a minute
+    // Each gang keeps its own score with you. It cools one point a minute
     void Escalate(Ped me)
     {
-        int before = Level;
+        var before = new int[7];
+        for (int i = 0; i < 7; i++) before[i] = LevelOf(i);
+
         foreach (Ped p in World.GetNearbyPeds(me, 80f))
         {
             if (!p.Exists() || !Function.Call<bool>(Hash.HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY, p.Handle, me.Handle, true))
                 continue;
             int group = Function.Call<int>(Hash.GET_PED_RELATIONSHIP_GROUP_HASH, p.Handle);
-            bool rival = false;
             for (int i = 0; i < 7; i++)
-                if (Rivals(Mine, i) &&
-                    (group == groups[i] || (Ambient[i] != "" && group == Game.GenerateHash(Ambient[i]))))
-                    rival = true;
-            if (!rival) continue;
-
-            // handle counts the first hit, minus handle counts the body
-            if (counted.Add(p.Handle)) { heat += 1; nextCool = Game.GameTime + 60000; }
-            if (p.IsDead && counted.Add(-p.Handle)) { heat += 2; nextCool = Game.GameTime + 60000; }
+            {
+                if (!Rivals(Mine, i) ||
+                    (group != groups[i] && (Ambient[i] == "" || group != Game.GenerateHash(Ambient[i]))))
+                    continue;
+                // handle counts the first hit, minus handle counts the body
+                if (counted.Add(p.Handle)) { heat[i] += 1; nextCool[i] = Game.GameTime + 60000; }
+                if (p.IsDead && counted.Add(-p.Handle)) { heat[i] += 2; nextCool[i] = Game.GameTime + 60000; }
+            }
         }
 
-        if (heat > 10) heat = 10;
-        if (heat > 0 && Game.GameTime >= nextCool) { heat--; nextCool = Game.GameTime + 60000; }
-
-        if (Level == before) return;
-        if (Level == 2) Say("IT'S WAR");
-        else if (Level == 1) Say(before == 0 ? "Beef is on. Watch for drive-bys" : "War is cooling off");
-        else Say("Things calmed down");
+        for (int i = 0; i < 7; i++)
+        {
+            if (heat[i] > 10) heat[i] = 10;
+            if (heat[i] > 0 && Game.GameTime >= nextCool[i]) { heat[i]--; nextCool[i] = Game.GameTime + 60000; }
+            if (LevelOf(i) == before[i]) continue;
+            string state = LevelOf(i) == 2 ? "is at WAR with you" : LevelOf(i) == 1 ? "is beefing with you" : "cooled off";
+            GTA.UI.Notification.Show(Names[i] + " " + state);
+        }
     }
 
     // Drop him before the call finishes and nobody comes
