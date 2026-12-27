@@ -53,7 +53,7 @@ public class LivingWorld : Script
         int mine = 0;
         foreach (int o in owner) if (o == 0) mine++;
         int pay = Math.Min(400, mine * 100);
-        Game.Player.Money += pay;
+        Wallet.Money += pay;
 
         int attacker = rng.Next(1, 7);   // you lead the Families, so they do not raid alone
         int block = rng.Next(7);
